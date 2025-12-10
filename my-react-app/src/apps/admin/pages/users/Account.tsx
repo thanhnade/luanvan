@@ -303,7 +303,7 @@ export function Account() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-6">
       {/* Header */}
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
@@ -347,7 +347,7 @@ export function Account() {
               : `Danh sách tài khoản (${filteredCount}/${totalCount})`}
           </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="pb-6">
           {filterToolbar}
           <div className="mt-4 space-y-3">
             {filteredAccounts.length === 0 ? (
@@ -356,15 +356,15 @@ export function Account() {
               </p>
             ) : (
               filteredAccounts.map((account) => (
-                <Card key={account.id} className="border-muted bg-card/50">
-                  <CardContent className="flex flex-col gap-4 py-4 md:flex-row md:items-center md:justify-between">
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <p className="text-lg font-semibold text-foreground">{account.name}</p>
-                        <Badge variant={statusVariant[account.status]}>{account.status}</Badge>
+                <Card key={account.id} className="border-muted bg-card/50 overflow-hidden">
+                  <CardContent className="flex flex-col gap-4 py-4 md:flex-row md:items-center md:justify-between min-w-0">
+                    <div className="space-y-1 flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <p className="text-lg font-semibold text-foreground truncate">{account.name}</p>
+                        <Badge variant={statusVariant[account.status]} className="shrink-0">{account.status}</Badge>
                       </div>
-                      <p className="text-sm text-muted-foreground">
-                        Username: {account.username}
+                      <p className="text-sm text-muted-foreground truncate">
+                        Username: <span className="font-mono">{account.username}</span>
                         {account.email ? ` • ${account.email}` : ""}
                       </p>
                       <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
@@ -376,14 +376,16 @@ export function Account() {
                         Tạo ngày {account.createdAt || "—"}
                       </p>
                     </div>
+                    <div className="flex-shrink-0 md:ml-4">
                     <DropdownMenu
                       trigger={
-                        <Button variant="outline" className="ml-auto md:ml-0">
+                          <Button variant="outline" size="sm" className="w-full md:w-auto">
                           <MoreVertical className="mr-2 h-4 w-4" />
-                          Thao tác
+                            <span className="hidden sm:inline">Thao tác</span>
                         </Button>
                       }
                       align="right"
+                        usePortal
                     >
                       <DropdownMenuItem onClick={() => handleResetPassword(account)}>
                         <RefreshCw className="mr-2 h-4 w-4" />
@@ -401,6 +403,7 @@ export function Account() {
                         Xóa tài khoản
                       </DropdownMenuItem>
                     </DropdownMenu>
+                    </div>
                   </CardContent>
                 </Card>
               ))

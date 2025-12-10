@@ -266,8 +266,8 @@ export function ClusterSetup() {
     },
     {
       id: "setup-storage",
-      label: "Bước 12: Thiết lập Storage (NFS)",
-      description: "Cài đặt NFS server và provisioner cho persistent storage",
+      label: "Bước 12: Thiết lập Storage (local storage)",
+      description: "Cài đặt local storage cho persistent storage",
       status: "pending",
     },
   ]);

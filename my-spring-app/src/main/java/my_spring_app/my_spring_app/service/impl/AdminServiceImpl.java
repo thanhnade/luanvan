@@ -1487,60 +1487,55 @@ public class AdminServiceImpl extends BaseKubernetesService implements AdminServ
             response.setDatabaseUsername(database.getDatabaseUsername());
             response.setDatabasePassword(database.getDatabasePassword());
             
-            // Bước 9: Lấy thông tin Pod (name, node, status) - sử dụng Kubernetes Client
+            // Bước 9: Lấy thông tin Pod (name, node, status) - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 // Strategy 1: Thử lấy pod theo tên chính xác (StatefulSet pod name pattern:
                 // db-{uuid}-0)
+                V1Pod v1Pod = null;
                 try {
-                    V1Pod v1Pod = coreApi.readNamespacedPod(podName, namespace, null);
-                    if (v1Pod != null && v1Pod.getMetadata() != null) {
-                        response.setPodName(v1Pod.getMetadata().getName());
-
-                        if (v1Pod.getSpec() != null && v1Pod.getSpec().getNodeName() != null) {
-                            response.setPodNode(v1Pod.getSpec().getNodeName());
-                    }
-                    
-                        if (v1Pod.getStatus() != null && v1Pod.getStatus().getPhase() != null) {
-                            response.setPodStatus(v1Pod.getStatus().getPhase());
-                        }
-                    }
+                    v1Pod = coreApi.readNamespacedPod(podName, namespace, null);
                 } catch (ApiException e) {
                     // Pod không tồn tại theo tên, thử Strategy 2: lấy theo label selector
                     if (e.getCode() == 404) {
-                        try {
                             io.kubernetes.client.openapi.models.V1PodList podList = coreApi.listNamespacedPod(
                                     namespace, null, null, null, null,
                                     "app=" + resourceName, null, null, null, null, null, null);
                             if (podList != null && podList.getItems() != null && !podList.getItems().isEmpty()) {
-                                V1Pod v1Pod = podList.getItems().get(0);
-                                if (v1Pod.getMetadata() != null) {
+                            v1Pod = podList.getItems().get(0);
+                        }
+                    }
+                }
+                
+                // Nếu không tìm thấy Pod, throw error
+                if (v1Pod == null || v1Pod.getMetadata() == null) {
+                    throw new RuntimeException("Không tìm thấy Pod trong Kubernetes cluster. Pod name: " + podName + ", namespace: " + namespace);
+                }
+                
+                // Set thông tin Pod từ Kubernetes
                                     response.setPodName(v1Pod.getMetadata().getName());
-                                }
                                 if (v1Pod.getSpec() != null && v1Pod.getSpec().getNodeName() != null) {
                                     response.setPodNode(v1Pod.getSpec().getNodeName());
                                 }
                                 if (v1Pod.getStatus() != null && v1Pod.getStatus().getPhase() != null) {
                                     response.setPodStatus(v1Pod.getStatus().getPhase());
                                 }
-                            }
-                        } catch (ApiException ex) {
-                            // Bỏ qua lỗi
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                // Bỏ qua lỗi khi lấy thông tin Pod
+            } catch (ApiException e) {
+                throw new RuntimeException("Không thể lấy thông tin Pod từ Kubernetes: " + e.getMessage(), e);
             }
             
-            // Bước 10: Lấy thông tin Service (name, external IP, port) - sử dụng Kubernetes
-            // Client
+            // Bước 10: Lấy thông tin Service (name, external IP, port) - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 V1Service v1Service = coreApi.readNamespacedService(serviceName, namespace, null);
-                if (v1Service != null && v1Service.getMetadata() != null) {
-                    response.setServiceName(v1Service.getMetadata().getName());
+                if (v1Service == null || v1Service.getMetadata() == null) {
+                    throw new RuntimeException("Không tìm thấy Service trong Kubernetes cluster. Service name: " + serviceName + ", namespace: " + namespace);
                 }
 
-                V1ServiceStatus status = v1Service != null ? v1Service.getStatus() : null;
+                // Set thông tin Service từ Kubernetes
+                response.setServiceName(v1Service.getMetadata().getName());
+
+                V1ServiceStatus status = v1Service.getStatus();
                 if (status != null && status.getLoadBalancer() != null
                         && status.getLoadBalancer().getIngress() != null
                         && !status.getLoadBalancer().getIngress().isEmpty()) {
@@ -1551,7 +1546,7 @@ public class AdminServiceImpl extends BaseKubernetesService implements AdminServ
                     }
                 }
 
-                V1ServiceSpec spec = v1Service != null ? v1Service.getSpec() : null;
+                V1ServiceSpec spec = v1Service.getSpec();
                 if (spec != null && spec.getPorts() != null && !spec.getPorts().isEmpty()) {
                     V1ServicePort port = spec.getPorts().get(0);
                     if (port.getPort() != null) {
@@ -1559,17 +1554,25 @@ public class AdminServiceImpl extends BaseKubernetesService implements AdminServ
                     }
                 }
             } catch (ApiException e) {
-                // Bỏ qua lỗi khi lấy thông tin Service
+                if (e.getCode() == 404) {
+                    throw new RuntimeException("Không tìm thấy Service trong Kubernetes cluster. Service name: " + serviceName + ", namespace: " + namespace);
+                }
+                throw new RuntimeException("Không thể lấy thông tin Service từ Kubernetes: " + e.getMessage(), e);
             }
             
-            // Bước 11: Lấy thông tin StatefulSet (name) - sử dụng Kubernetes Client
+            // Bước 11: Lấy thông tin StatefulSet (name) - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 V1StatefulSet v1StatefulSet = appsApi.readNamespacedStatefulSet(statefulSetName, namespace, null);
-                if (v1StatefulSet != null && v1StatefulSet.getMetadata() != null) {
-                    response.setStatefulSetName(v1StatefulSet.getMetadata().getName());
+                if (v1StatefulSet == null || v1StatefulSet.getMetadata() == null) {
+                    throw new RuntimeException("Không tìm thấy StatefulSet trong Kubernetes cluster. StatefulSet name: " + statefulSetName + ", namespace: " + namespace);
                 }
+                response.setStatefulSetName(v1StatefulSet.getMetadata().getName());
             } catch (ApiException e) {
-                // Bỏ qua lỗi khi lấy thông tin StatefulSet
+                if (e.getCode() == 404) {
+                    throw new RuntimeException("Không tìm thấy StatefulSet trong Kubernetes cluster. StatefulSet name: " + statefulSetName + ", namespace: " + namespace);
+                }
+                throw new RuntimeException("Không thể lấy thông tin StatefulSet từ Kubernetes: " + e.getMessage(), e);
             }
             
             // Bước 12: Lấy thông tin PVC (PersistentVolumeClaim) - sử dụng Kubernetes
@@ -1752,58 +1755,63 @@ public class AdminServiceImpl extends BaseKubernetesService implements AdminServ
             response.setDatabaseUsername(backend.getDatabaseUsername());
             response.setDatabasePassword(backend.getDatabasePassword());
             
-            // Bước 10: Lấy thông tin Deployment (name, replicas) - sử dụng Kubernetes
-            // Client
+            // Bước 10: Lấy thông tin Deployment (name, replicas) - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 V1Deployment v1Deployment = appsApi.readNamespacedDeployment(deploymentName, namespace, null);
-                if (v1Deployment != null) {
-                    if (v1Deployment.getMetadata() != null) {
-                        response.setDeploymentName(v1Deployment.getMetadata().getName());
+                if (v1Deployment == null || v1Deployment.getMetadata() == null) {
+                    throw new RuntimeException("Không tìm thấy Deployment trong Kubernetes cluster. Deployment name: " + deploymentName + ", namespace: " + namespace);
                 }
+                
+                // Set thông tin Deployment từ Kubernetes
+                response.setDeploymentName(v1Deployment.getMetadata().getName());
                     if (v1Deployment.getSpec() != null && v1Deployment.getSpec().getReplicas() != null) {
                         response.setReplicas(v1Deployment.getSpec().getReplicas());
-                    } else {
-                        response.setReplicas(backend.getReplicas());
-                    }
-                } else {
-                    response.setDeploymentName(deploymentName);
-                    response.setReplicas(backend.getReplicas());
                 }
             } catch (ApiException e) {
-                // Bỏ qua lỗi khi lấy thông tin Deployment, sử dụng giá trị mặc định
-                response.setDeploymentName(deploymentName);
-                response.setReplicas(backend.getReplicas());
+                if (e.getCode() == 404) {
+                    throw new RuntimeException("Không tìm thấy Deployment trong Kubernetes cluster. Deployment name: " + deploymentName + ", namespace: " + namespace);
+                }
+                throw new RuntimeException("Không thể lấy thông tin Deployment từ Kubernetes: " + e.getMessage(), e);
             }
             
-            // Lấy thông tin Pod (lấy pod đầu tiên từ deployment) - sử dụng Kubernetes
-            // Client
+            // Lấy thông tin Pod (lấy pod đầu tiên từ deployment) - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 io.kubernetes.client.openapi.models.V1PodList podList = coreApi.listNamespacedPod(
                         namespace, null, null, null, null,
                         "app=" + resourceName, null, null, null, null, null, null);
-                if (podList != null && podList.getItems() != null && !podList.getItems().isEmpty()) {
+                if (podList == null || podList.getItems() == null || podList.getItems().isEmpty()) {
+                    throw new RuntimeException("Không tìm thấy Pod trong Kubernetes cluster. Label selector: app=" + resourceName + ", namespace: " + namespace);
+                }
+                
                     V1Pod v1Pod = podList.getItems().get(0);
-                    if (v1Pod.getMetadata() != null) {
-                        response.setPodName(v1Pod.getMetadata().getName());
+                if (v1Pod.getMetadata() == null) {
+                    throw new RuntimeException("Pod không có metadata trong Kubernetes cluster");
                     }
+                
+                // Set thông tin Pod từ Kubernetes
+                response.setPodName(v1Pod.getMetadata().getName());
                     if (v1Pod.getSpec() != null && v1Pod.getSpec().getNodeName() != null) {
                         response.setPodNode(v1Pod.getSpec().getNodeName());
                     }
                     if (v1Pod.getStatus() != null && v1Pod.getStatus().getPhase() != null) {
                         response.setPodStatus(v1Pod.getStatus().getPhase());
-                    }
                 }
             } catch (ApiException e) {
-                // Bỏ qua lỗi
+                throw new RuntimeException("Không thể lấy thông tin Pod từ Kubernetes: " + e.getMessage(), e);
             }
             
-            // Lấy thông tin Service - sử dụng Kubernetes Client
+            // Lấy thông tin Service - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 V1Service v1Service = coreApi.readNamespacedService(serviceName, namespace, null);
-                if (v1Service != null) {
-                    if (v1Service.getMetadata() != null) {
-                        response.setServiceName(v1Service.getMetadata().getName());
+                if (v1Service == null || v1Service.getMetadata() == null) {
+                    throw new RuntimeException("Không tìm thấy Service trong Kubernetes cluster. Service name: " + serviceName + ", namespace: " + namespace);
                 }
+                
+                // Set thông tin Service từ Kubernetes
+                response.setServiceName(v1Service.getMetadata().getName());
                     V1ServiceSpec spec = v1Service.getSpec();
                     if (spec != null) {
                         if (spec.getType() != null) {
@@ -1812,11 +1820,13 @@ public class AdminServiceImpl extends BaseKubernetesService implements AdminServ
                         if (spec.getPorts() != null && !spec.getPorts().isEmpty()
                                 && spec.getPorts().get(0).getPort() != null) {
                             response.setServicePort(spec.getPorts().get(0).getPort().toString());
-                        }
                     }
                 }
             } catch (ApiException e) {
-                // Bỏ qua lỗi
+                if (e.getCode() == 404) {
+                    throw new RuntimeException("Không tìm thấy Service trong Kubernetes cluster. Service name: " + serviceName + ", namespace: " + namespace);
+                }
+                throw new RuntimeException("Không thể lấy thông tin Service từ Kubernetes: " + e.getMessage(), e);
             }
             
             // Bước 13: Lấy thông tin Ingress (name, hosts, address, port, class) - sử dụng
@@ -2081,56 +2091,63 @@ public class AdminServiceImpl extends BaseKubernetesService implements AdminServ
             response.setDomainNameSystem(frontend.getDomainNameSystem());
             response.setDockerImage(frontend.getDockerImage());
             
-            // Bước 9: Lấy thông tin Deployment (name, replicas) - sử dụng Kubernetes Client
+            // Bước 9: Lấy thông tin Deployment (name, replicas) - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 V1Deployment v1Deployment = appsApi.readNamespacedDeployment(deploymentName, namespace, null);
-                if (v1Deployment != null) {
-                    if (v1Deployment.getMetadata() != null) {
-                        response.setDeploymentName(v1Deployment.getMetadata().getName());
+                if (v1Deployment == null || v1Deployment.getMetadata() == null) {
+                    throw new RuntimeException("Không tìm thấy Deployment trong Kubernetes cluster. Deployment name: " + deploymentName + ", namespace: " + namespace);
                 }
+                
+                // Set thông tin Deployment từ Kubernetes
+                response.setDeploymentName(v1Deployment.getMetadata().getName());
                     if (v1Deployment.getSpec() != null && v1Deployment.getSpec().getReplicas() != null) {
                         response.setReplicas(v1Deployment.getSpec().getReplicas());
-                    } else {
-                        response.setReplicas(frontend.getReplicas());
-                    }
-                } else {
-                    response.setDeploymentName(deploymentName);
-                    response.setReplicas(frontend.getReplicas());
                 }
             } catch (ApiException e) {
-                // Bỏ qua lỗi khi lấy thông tin Deployment, sử dụng giá trị mặc định
-                response.setDeploymentName(deploymentName);
-                response.setReplicas(frontend.getReplicas());
+                if (e.getCode() == 404) {
+                    throw new RuntimeException("Không tìm thấy Deployment trong Kubernetes cluster. Deployment name: " + deploymentName + ", namespace: " + namespace);
+                }
+                throw new RuntimeException("Không thể lấy thông tin Deployment từ Kubernetes: " + e.getMessage(), e);
             }
             
-            // Bước 10: Lấy thông tin Pod (name, node, status) - sử dụng Kubernetes Client
+            // Bước 10: Lấy thông tin Pod (name, node, status) - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 io.kubernetes.client.openapi.models.V1PodList podList = coreApi.listNamespacedPod(
                         namespace, null, null, null, null,
                         "app=" + resourceName, null, null, null, null, null, null);
-                if (podList != null && podList.getItems() != null && !podList.getItems().isEmpty()) {
+                if (podList == null || podList.getItems() == null || podList.getItems().isEmpty()) {
+                    throw new RuntimeException("Không tìm thấy Pod trong Kubernetes cluster. Label selector: app=" + resourceName + ", namespace: " + namespace);
+                }
+                
                     V1Pod v1Pod = podList.getItems().get(0);
-                    if (v1Pod.getMetadata() != null) {
-                        response.setPodName(v1Pod.getMetadata().getName());
+                if (v1Pod.getMetadata() == null) {
+                    throw new RuntimeException("Pod không có metadata trong Kubernetes cluster");
                     }
+                
+                // Set thông tin Pod từ Kubernetes
+                response.setPodName(v1Pod.getMetadata().getName());
                     if (v1Pod.getSpec() != null && v1Pod.getSpec().getNodeName() != null) {
                         response.setPodNode(v1Pod.getSpec().getNodeName());
                     }
                     if (v1Pod.getStatus() != null && v1Pod.getStatus().getPhase() != null) {
                         response.setPodStatus(v1Pod.getStatus().getPhase());
-                    }
                 }
             } catch (ApiException e) {
-                // Bỏ qua lỗi khi lấy thông tin Pod
+                throw new RuntimeException("Không thể lấy thông tin Pod từ Kubernetes: " + e.getMessage(), e);
             }
             
-            // Bước 11: Lấy thông tin Service (name, type, port) - sử dụng Kubernetes Client
+            // Bước 11: Lấy thông tin Service (name, type, port) - BẮT BUỘC từ Kubernetes Client
+            // Không fallback về DB, nếu không tìm thấy thì throw error
             try {
                 V1Service v1Service = coreApi.readNamespacedService(serviceName, namespace, null);
-                if (v1Service != null) {
-                    if (v1Service.getMetadata() != null) {
-                        response.setServiceName(v1Service.getMetadata().getName());
+                if (v1Service == null || v1Service.getMetadata() == null) {
+                    throw new RuntimeException("Không tìm thấy Service trong Kubernetes cluster. Service name: " + serviceName + ", namespace: " + namespace);
                 }
+                
+                // Set thông tin Service từ Kubernetes
+                response.setServiceName(v1Service.getMetadata().getName());
                     V1ServiceSpec spec = v1Service.getSpec();
                     if (spec != null) {
                         if (spec.getType() != null) {
@@ -2139,11 +2156,13 @@ public class AdminServiceImpl extends BaseKubernetesService implements AdminServ
                         if (spec.getPorts() != null && !spec.getPorts().isEmpty()
                                 && spec.getPorts().get(0).getPort() != null) {
                             response.setServicePort(spec.getPorts().get(0).getPort().toString());
-                        }
                     }
                 }
             } catch (ApiException e) {
-                // Bỏ qua lỗi khi lấy thông tin Service
+                if (e.getCode() == 404) {
+                    throw new RuntimeException("Không tìm thấy Service trong Kubernetes cluster. Service name: " + serviceName + ", namespace: " + namespace);
+                }
+                throw new RuntimeException("Không thể lấy thông tin Service từ Kubernetes: " + e.getMessage(), e);
             }
             
             // Bước 12: Lấy thông tin Ingress (name, hosts, address, port, class) - sử dụng

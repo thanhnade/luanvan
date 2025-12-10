@@ -42,13 +42,13 @@ const menuGroups: MenuGroup[] = [
     label: "Infrastructure",
     icon: Server,
     items: [
-      { label: "Server", path: "/admin/infrastructure/servers", icon: Server },
-      { label: "Cluster", path: "/admin/infrastructure/clusters", icon: Network },
+      { label: "Hosts", path: "/admin/infrastructure/servers", icon: Server },
+      { label: "Cluster Assign Hosts", path: "/admin/infrastructure/clusters", icon: Network },
       { label: "Cluster Setup", path: "/admin/infrastructure/cluster-setup", icon: Settings }, // THÊM DÒNG NÀY
     ],
   },
   {
-    label: "Cluster & Overview",
+    label: "Kubernetes Cluster",
     icon: LayoutDashboard,
     items: [
       { label: "Overview", path: "/admin/cluster/overview", icon: LayoutDashboard },

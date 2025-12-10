@@ -36,9 +36,9 @@ export function Header() {
       const pathMap: Record<string, string> = {
         overview: "Overview",
         infrastructure: "Infrastructure",
-        servers: "Servers",
-        clusters: "Clusters",
-        cluster: "Cluster",
+        servers: "Hosts",
+        clusters: "Cluster Assign Hosts",
+        cluster: "Kubernetes Cluster",
         nodes: "Nodes",
         namespaces: "Namespaces",
         workloads: "Workloads",

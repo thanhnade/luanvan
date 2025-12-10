@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { ComponentType } from "react";
 import { useSearchParams } from "react-router-dom";
+import { motion, AnimatePresence } from "framer-motion";
 import { adminAPI } from "@/lib/admin-api";
 import type {
   AdminUser,
@@ -21,6 +22,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   Dialog,
   DialogContent,
@@ -47,6 +49,15 @@ import {
   HardDrive,
   HardDriveIcon,
   RefreshCw,
+  ChevronRight,
+  ChevronDown,
+  Copy,
+  Check,
+  ExternalLink,
+  Activity,
+  Settings,
+  Layers,
+  AlertTriangle,
 } from "lucide-react";
 import { DropdownMenu, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -88,10 +99,13 @@ export function Services() {
   const [isComponentDialogOpen, setComponentDialogOpen] = useState(false);
   const [databaseDetail, setDatabaseDetail] = useState<AdminDatabaseDetailResponse | null>(null);
   const [databaseDetailLoading, setDatabaseDetailLoading] = useState(false);
+  const [databaseDetailError, setDatabaseDetailError] = useState<string | null>(null);
   const [backendDetail, setBackendDetail] = useState<AdminBackendDetailResponse | null>(null);
   const [backendDetailLoading, setBackendDetailLoading] = useState(false);
+  const [backendDetailError, setBackendDetailError] = useState<string | null>(null);
   const [frontendDetail, setFrontendDetail] = useState<AdminFrontendDetailResponse | null>(null);
   const [frontendDetailLoading, setFrontendDetailLoading] = useState(false);
+  const [frontendDetailError, setFrontendDetailError] = useState<string | null>(null);
 
   const [view, setView] = useState<ViewState>("users");
   const [currentPage, setCurrentPage] = useState(1);
@@ -99,6 +113,19 @@ export function Services() {
   const [searchTerm, setSearchTerm] = useState("");
   const [tierFilter, setTierFilter] = useState<string>("all");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  
+  // Expandable rows state
+  const [expandedUsers, setExpandedUsers] = useState<Set<string>>(new Set());
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set());
+  const [userProjectsMap, setUserProjectsMap] = useState<Record<string, {
+    projects: AdminUserProject[];
+    summary: AdminUserProjectSummaryResponse | null;
+    loading: boolean;
+  }>>({});
+  const [projectDetailsMap, setProjectDetailsMap] = useState<Record<string, {
+    detail: AdminProjectDetail | null;
+    loading: boolean;
+  }>>({});
 
   // Sử dụng overview cho số lượng users và projects
   const totalUsers = overview?.totalUsers ?? users.length;
@@ -296,27 +323,39 @@ export function Services() {
     }
   }, [users, searchParams]);
 
-  const handleViewUser = async (user: AdminUser) => {
-    setSelectedUser(user);
-    setProjects([]);
-    setCurrentProjectPage(1);
-    setView("projects");
-    setSearchParams({ view: "projects", userId: user.id });
-    try {
-      setProjectsLoading(true);
+  // Toggle expand user và load projects - chỉ cho phép 1 user expand tại một thời điểm
+  const toggleUserExpand = async (user: AdminUser) => {
+    const isExpanded = expandedUsers.has(user.id);
+    
+    if (isExpanded) {
+      // Nếu đang expanded, đóng lại
+      setExpandedUsers(new Set());
+      // Đóng tất cả projects của user này
+      const userProjectKeys = Array.from(expandedProjects).filter(key => key.startsWith(`${user.id}-`));
+      if (userProjectKeys.length > 0) {
+        const newExpandedProjects = new Set(expandedProjects);
+        userProjectKeys.forEach(key => newExpandedProjects.delete(key));
+        setExpandedProjects(newExpandedProjects);
+      }
+    } else {
+      // Đóng tất cả users khác và projects của chúng
+      setExpandedUsers(new Set([user.id]));
+      setExpandedProjects(new Set());
       
-      // Gọi 3 API song song
+      // Load projects nếu chưa có
+      if (!userProjectsMap[user.id]) {
+        setUserProjectsMap(prev => ({
+          ...prev,
+          [user.id]: { projects: [], summary: null, loading: true }
+        }));
+        
+        try {
       const [summaryData, projectsData, capacityData] = await Promise.all([
         adminAPI.getUserSummary(user.id),
         adminAPI.getUserProjectsDetail(user.id),
         adminAPI.getClusterCapacity(),
       ]);
       
-      setUserSummary(summaryData);
-      setUserProjectsDetail(projectsData);
-      setUserViewClusterCapacity(capacityData);
-      
-      // Map dữ liệu từ API response sang format AdminUserProject
       const mappedProjects: AdminUserProject[] = projectsData.projects.map((project) => ({
         id: String(project.projectId),
         name: project.projectName,
@@ -325,22 +364,105 @@ export function Services() {
         frontendCount: project.frontendCount,
         cpuUsage: {
           used: project.cpuCores,
-          total: capacityData.totalCpuCores, // Sử dụng cluster capacity
+              total: capacityData.totalCpuCores,
         },
         memoryUsage: {
           used: project.memoryGb,
-          total: capacityData.totalMemoryGb, // Sử dụng cluster capacity
+              total: capacityData.totalMemoryGb,
         },
       }));
       
-      setProjects(mappedProjects);
+          setUserProjectsMap(prev => ({
+            ...prev,
+            [user.id]: { projects: mappedProjects, summary: summaryData, loading: false }
+          }));
     } catch (error) {
       toast.error("Không thể tải danh sách dự án của người dùng");
-      setProjects([]);
-      console.error("Error loading user projects:", error);
-    } finally {
-      setProjectsLoading(false);
+          setUserProjectsMap(prev => ({
+            ...prev,
+            [user.id]: { projects: [], summary: null, loading: false }
+          }));
+        }
+      }
     }
+  };
+
+  // Toggle expand project và load components
+  const toggleProjectExpand = async (project: AdminUserProject, userId: string) => {
+    const projectKey = `${userId}-${project.id}`;
+    const isExpanded = expandedProjects.has(projectKey);
+    const newExpanded = new Set(expandedProjects);
+    
+    if (isExpanded) {
+      newExpanded.delete(projectKey);
+      setExpandedProjects(newExpanded);
+    } else {
+      newExpanded.add(projectKey);
+      setExpandedProjects(newExpanded);
+      
+      // Load project detail nếu chưa có
+      if (!projectDetailsMap[project.id]) {
+        setProjectDetailsMap(prev => ({
+          ...prev,
+          [project.id]: { detail: null, loading: true }
+        }));
+        
+        try {
+          const resourceDetail = await adminAPI.getProjectResources(project.id);
+          
+          const mappedDetail: AdminProjectDetail = {
+            id: String(resourceDetail.projectId),
+            name: resourceDetail.projectName,
+            databases: resourceDetail.databases.map((db) => ({
+              id: String(db.id),
+              name: `database-${db.id}`,
+              status: db.status.toLowerCase() as "running" | "stopped" | "error",
+              cpu: `${db.cpuCores} cores`,
+              memory: `${db.memoryGb} GB`,
+              cpuUsed: `${db.cpuCores} cores`,
+              memoryUsed: `${db.memoryGb} GB`,
+              projectName: db.projectName,
+            })),
+            backends: resourceDetail.backends.map((be) => ({
+              id: String(be.id),
+              name: `backend-${be.id}`,
+              status: be.status.toLowerCase() as "running" | "stopped" | "error",
+              cpu: `${be.cpuCores} cores`,
+              memory: `${be.memoryGb} GB`,
+              cpuUsed: `${be.cpuCores} cores`,
+              memoryUsed: `${be.memoryGb} GB`,
+              projectName: be.projectName,
+            })),
+            frontends: resourceDetail.frontends.map((fe) => ({
+              id: String(fe.id),
+              name: `frontend-${fe.id}`,
+              status: fe.status.toLowerCase() as "running" | "stopped" | "error",
+              cpu: `${fe.cpuCores} cores`,
+              memory: `${fe.memoryGb} GB`,
+              cpuUsed: `${fe.cpuCores} cores`,
+              memoryUsed: `${fe.memoryGb} GB`,
+              projectName: fe.projectName,
+            })),
+          };
+          
+          setProjectDetailsMap(prev => ({
+            ...prev,
+            [project.id]: { detail: mappedDetail, loading: false }
+          }));
+        } catch (error) {
+          toast.error("Không thể tải chi tiết dự án");
+          setProjectDetailsMap(prev => ({
+            ...prev,
+            [project.id]: { detail: null, loading: false }
+          }));
+    }
+      }
+    }
+  };
+
+  // Giữ lại handleViewUser cho backward compatibility (nếu cần)
+  const handleViewUser = async (user: AdminUser) => {
+    await toggleUserExpand(user);
   };
 
   const handleViewProject = async (project: AdminUserProject) => {
@@ -510,11 +632,14 @@ export function Services() {
         if (resourceType === "databases") {
           try {
             setDatabaseDetailLoading(true);
+            setDatabaseDetailError(null);
             setBackendDetail(null);
             const detail = await adminAPI.getDatabaseDetail(component.id);
             setDatabaseDetail(detail);
-          } catch (error) {
-            toast.error("Không thể tải chi tiết database");
+          } catch (error: any) {
+            const errorMessage = error?.response?.data?.message || error?.message || "Không thể tải chi tiết database từ Kubernetes";
+            setDatabaseDetailError(errorMessage);
+            toast.error(errorMessage);
             console.error("Error loading database detail:", error);
             setDatabaseDetail(null);
           } finally {
@@ -523,12 +648,15 @@ export function Services() {
         } else if (resourceType === "backends") {
           try {
             setBackendDetailLoading(true);
+            setBackendDetailError(null);
             setDatabaseDetail(null);
             setFrontendDetail(null);
             const detail = await adminAPI.getBackendDetail(component.id);
             setBackendDetail(detail);
-          } catch (error) {
-            toast.error("Không thể tải chi tiết backend");
+          } catch (error: any) {
+            const errorMessage = error?.response?.data?.message || error?.message || "Không thể tải chi tiết backend từ Kubernetes";
+            setBackendDetailError(errorMessage);
+            toast.error(errorMessage);
             console.error("Error loading backend detail:", error);
             setBackendDetail(null);
           } finally {
@@ -537,12 +665,15 @@ export function Services() {
         } else if (resourceType === "frontends") {
           try {
             setFrontendDetailLoading(true);
+            setFrontendDetailError(null);
             setDatabaseDetail(null);
             setBackendDetail(null);
             const detail = await adminAPI.getFrontendDetail(component.id);
             setFrontendDetail(detail);
-          } catch (error) {
-            toast.error("Không thể tải chi tiết frontend");
+          } catch (error: any) {
+            const errorMessage = error?.response?.data?.message || error?.message || "Không thể tải chi tiết frontend từ Kubernetes";
+            setFrontendDetailError(errorMessage);
+            toast.error(errorMessage);
             console.error("Error loading frontend detail:", error);
             setFrontendDetail(null);
           } finally {
@@ -575,11 +706,17 @@ export function Services() {
 
     return (
       <div className="grid gap-4 md:grid-cols-2">
-        {items.map((item) => (
-          <Card key={item.id}>
-            <CardHeader className="flex flex-row items-start justify-between space-y-0">
-              <div>
-                <CardTitle className="text-base">{item.name}</CardTitle>
+        {items.map((item, index) => (
+          <motion.div
+            key={item.id}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2, delay: index * 0.05 }}
+          >
+            <Card className="border hover:shadow-md transition-all duration-200 hover:border-primary/50">
+              <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-3">
+                <div className="flex-1 min-w-0">
+                  <CardTitle className="text-base font-semibold truncate">{item.name}</CardTitle>
                 <Badge
                   variant={
                     item.status === "running"
@@ -588,16 +725,18 @@ export function Services() {
                         ? "destructive"
                         : "secondary"
                   }
+                    className="mt-2"
                 >
                   {item.status}
                 </Badge>
               </div>
               <DropdownMenu
                 trigger={
-                  <Button variant="ghost" size="icon">
+                    <Button variant="ghost" size="icon" className="flex-shrink-0">
                     <MoreVertical className="h-4 w-4" />
                   </Button>
                 }
+                  usePortal
               >
                 <DropdownMenuItem onClick={() => handleComponentAction(item, "view", type)}>
                   <Eye className="mr-2 h-4 w-4" />
@@ -622,28 +761,42 @@ export function Services() {
                 </DropdownMenuItem>
               </DropdownMenu>
             </CardHeader>
-            <CardContent className="space-y-2 text-sm text-muted-foreground">
-              <div className="flex items-center justify-between">
-                <span>{metricLabel("cpu", item)}</span>
-                <span className="text-foreground font-medium">{item.cpuUsed ?? item.cpu}</span>
+              <CardContent className="space-y-3 pt-0">
+                <div className="flex items-center justify-between p-2 rounded-md bg-muted/30">
+                  <span className="text-sm text-muted-foreground">{metricLabel("cpu", item)}</span>
+                  <span className="text-foreground font-semibold">{item.cpuUsed ?? item.cpu}</span>
               </div>
-              <div className="flex items-center justify-between">
-                <span>{metricLabel("memory", item)}</span>
-                <span className="text-foreground font-medium">
+                <div className="flex items-center justify-between p-2 rounded-md bg-muted/30">
+                  <span className="text-sm text-muted-foreground">{metricLabel("memory", item)}</span>
+                  <span className="text-foreground font-semibold">
                   {item.memoryUsed ?? item.memory}
                 </span>
               </div>
               {item.replicas && (
-                <div className="flex items-center justify-between">
-                  <span>Replicas</span>
-                  <span className="text-foreground font-medium">{item.replicas}</span>
+                  <div className="flex items-center justify-between p-2 rounded-md bg-muted/30">
+                    <span className="text-sm text-muted-foreground">Replicas</span>
+                    <span className="text-foreground font-semibold">{item.replicas}</span>
                 </div>
               )}
             </CardContent>
           </Card>
+          </motion.div>
         ))}
       </div>
     );
+  };
+
+  // Copy to clipboard utility
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const handleCopy = async (text: string, fieldId: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedField(fieldId);
+      toast.success("Đã sao chép!");
+      setTimeout(() => setCopiedField(null), 2000);
+    } catch (error) {
+      toast.error("Không thể sao chép");
+    }
   };
 
   const renderComponentDetailDialog = () => {
@@ -652,6 +805,37 @@ export function Services() {
     const isDatabase = type === "databases";
     const isBackend = type === "backends";
     const isFrontend = type === "frontends";
+    
+    // Copyable detail row với copy button
+    const copyableDetailRow = (label: string, value?: string | number, fieldId?: string, copyable = false) => {
+      const displayValue = value ?? "-";
+      const fieldKey = fieldId || label.toLowerCase().replace(/\s+/g, "-");
+      const isCopied = copiedField === fieldKey;
+      
+      return (
+        <div className="rounded-lg border bg-muted/30 p-3 transition-colors hover:bg-muted/50 group">
+          <div className="flex items-center justify-between mb-1">
+            <p className="text-xs font-medium text-muted-foreground">{label}</p>
+            {copyable && displayValue !== "-" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
+                onClick={() => handleCopy(String(displayValue), fieldKey)}
+              >
+                {isCopied ? (
+                  <Check className="h-3 w-3 text-green-600" />
+                ) : (
+                  <Copy className="h-3 w-3" />
+                )}
+              </Button>
+            )}
+          </div>
+          <p className="text-sm font-semibold text-foreground break-words font-mono">{displayValue}</p>
+        </div>
+      );
+    };
+    
     const detailRow = (label: string, value?: string | number) => (
       <div className="rounded-lg border bg-muted/30 p-3 transition-colors hover:bg-muted/50">
         <p className="text-xs font-medium text-muted-foreground mb-1">{label}</p>
@@ -659,25 +843,33 @@ export function Services() {
       </div>
     );
 
-    const SectionCard = ({
-      title,
-      icon: Icon,
-      children,
-    }: {
-      title: string;
-      icon: ComponentType<{ className?: string }>;
-      children: React.ReactNode;
-    }) => (
-      <Card className="border shadow-sm">
-        <CardHeader className="pb-3">
-          <div className="flex items-center gap-2">
-            <Icon className="h-5 w-5 text-primary" />
-            <CardTitle className="text-base font-semibold">{title}</CardTitle>
-          </div>
-        </CardHeader>
-        <CardContent>{children}</CardContent>
-      </Card>
+    // Helper function để kiểm tra Kubernetes resource có missing không
+    const checkK8sResourceMissing = (resourceName: string | null | undefined, resourceType: string): boolean => {
+      return !resourceName || resourceName.trim() === "" || resourceName === "-";
+    };
+
+    // Helper function để render cảnh báo khi Kubernetes resource missing
+    const renderK8sWarning = (missingResources: string[]) => {
+      if (missingResources.length === 0) return null;
+      
+      return (
+        <Alert variant="destructive" className="mb-4">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertTitle>Cảnh báo: Kubernetes resources không tìm thấy</AlertTitle>
+          <AlertDescription>
+            <p className="mb-2">Các resource sau không tồn tại trong Kubernetes cluster:</p>
+            <ul className="list-disc list-inside space-y-1">
+              {missingResources.map((resource, idx) => (
+                <li key={idx} className="font-mono text-sm">{resource}</li>
+              ))}
+            </ul>
+            <p className="mt-2 text-xs">
+              Điều này có thể do: resource chưa được tạo, đã bị xóa, hoặc có vấn đề khác.
+            </p>
+          </AlertDescription>
+        </Alert>
     );
+    };
 
     return (
       <Dialog
@@ -687,26 +879,27 @@ export function Services() {
           if (!open) {
             setComponentDetail(null);
             setDatabaseDetail(null);
+            setDatabaseDetailError(null);
             setBackendDetail(null);
+            setBackendDetailError(null);
             setFrontendDetail(null);
+            setFrontendDetailError(null);
+            setCopiedField(null);
           }
         }}
       >
-        <DialogContent className="max-w-5xl w-[95vw] max-h-[90vh] overflow-y-auto">
-          <DialogHeader className="pb-4 border-b">
-            <div className="flex items-center justify-between">
-              <div>
-                <DialogTitle className="text-2xl font-bold">
-                  {type === "backends"
-                    ? "Chi tiết Backend"
-                    : type === "frontends"
-                      ? "Chi tiết Frontend"
-                      : "Chi tiết Database"}
+        <DialogContent className="max-w-6xl w-[95vw] max-h-[90vh] flex flex-col">
+          {/* Quick Info Header */}
+          <DialogHeader className="pb-4 border-b flex-shrink-0">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-3 mb-2">
+                  {isDatabase && <Database className="h-6 w-6 text-primary" />}
+                  {isBackend && <Server className="h-6 w-6 text-primary" />}
+                  {isFrontend && <Network className="h-6 w-6 text-primary" />}
+                  <DialogTitle className="text-2xl font-bold truncate">
+                    {detail?.name || "Chi tiết Component"}
                 </DialogTitle>
-                <DialogDescription className="mt-2">
-                  Thông tin cấu hình và tài nguyên của thành phần đang chọn.
-                </DialogDescription>
-              </div>
               {detail && (
                 <Badge
                   variant={
@@ -716,100 +909,228 @@ export function Services() {
                         ? "destructive"
                         : "secondary"
                   }
-                  className="text-sm px-3 py-1"
+                      className="text-sm px-3 py-1 shrink-0"
                 >
                   {detail.status}
                 </Badge>
               )}
             </div>
+                <DialogDescription className="mt-1">
+                  <span className="text-muted-foreground">Dự án: </span>
+                  <span className="font-medium text-foreground">
+                    {detail?.projectName ?? selectedProject?.name ?? "-"}
+                  </span>
+                </DialogDescription>
+              </div>
+              
+              {/* Quick Actions */}
             {detail && (
-              <div className="mt-3 pt-3 border-t">
-                <p className="text-base font-semibold text-foreground">{detail.name}</p>
-                <p className="text-sm text-muted-foreground mt-1">
-                  Thuộc dự án: <span className="font-medium text-foreground">{detail.projectName ?? selectedProject?.name ?? "-"}</span>
-                </p>
+                <div className="flex items-center gap-2 shrink-0">
+                  {detail.status === "running" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleComponentAction(detail, "pause", type)}
+                    >
+                      <PauseCircle className="h-4 w-4 mr-2" />
+                      Tạm dừng
+                    </Button>
+                  )}
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleComponentAction(detail, "start", type)}
+                  >
+                    <PlayCircle className="h-4 w-4 mr-2" />
+                    Chạy
+                  </Button>
+                </div>
+              )}
+            </div>
+            
+            {/* Quick Stats - Chỉ hiển thị Replicas nếu có */}
+            {detail && detail.replicas && (
+              <div className="mt-4 pt-4 border-t">
+                <div className="flex items-center gap-2">
+                  <Box className="h-4 w-4 text-muted-foreground" />
+                  <div>
+                    <p className="text-xs text-muted-foreground">Replicas</p>
+                    <p className="text-sm font-semibold text-foreground">{detail.replicas}</p>
+                  </div>
+                </div>
               </div>
             )}
           </DialogHeader>
           {detail && (
-            <div className="mt-6">
+            <div className="flex-1 overflow-hidden flex flex-col mt-4">
               {isDatabase ? (
                 databaseDetailLoading ? (
                   <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
                     <Loader2 className="h-8 w-8 animate-spin mb-3" />
                     <p className="text-sm">Đang tải chi tiết database...</p>
                   </div>
+                ) : databaseDetailError ? (
+                  <Alert variant="destructive" className="m-4">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertTitle>Lỗi khi tải dữ liệu từ Kubernetes</AlertTitle>
+                    <AlertDescription>
+                      <p className="font-semibold mb-2">{databaseDetailError}</p>
+                      <p className="text-xs mt-2">
+                        Vui lòng kiểm tra: resource có tồn tại trong Kubernetes cluster không, namespace có đúng không, hoặc kết nối đến cluster có vấn đề.
+                      </p>
+                    </AlertDescription>
+                  </Alert>
                 ) : databaseDetail ? (
-                  <div className="space-y-6">
-                    {/* Thông tin Database */}
-                    <SectionCard title="Thông tin Database" icon={Database}>
+                  <Tabs defaultValue="overview" className="flex-1 flex flex-col overflow-hidden">
+                    <TabsList className="grid w-full grid-cols-3 shrink-0">
+                      <TabsTrigger value="overview" className="flex items-center gap-2">
+                        <Activity className="h-4 w-4" />
+                        Overview
+                      </TabsTrigger>
+                      <TabsTrigger value="configuration" className="flex items-center gap-2">
+                        <Settings className="h-4 w-4" />
+                        Configuration
+                      </TabsTrigger>
+                      <TabsTrigger value="resources" className="flex items-center gap-2">
+                        <Layers className="h-4 w-4" />
+                        Resources
+                      </TabsTrigger>
+                    </TabsList>
+                    
+                    <div className="flex-1 overflow-y-auto mt-4 pr-2">
+                      <TabsContent value="overview" className="space-y-6 mt-0">
+                        {(() => {
+                          const missingK8s = [];
+                          if (checkK8sResourceMissing(databaseDetail.podName, "Pod")) missingK8s.push("Pod");
+                          if (checkK8sResourceMissing(databaseDetail.serviceName, "Service")) missingK8s.push("Service");
+                          return missingK8s.length > 0 ? renderK8sWarning(missingK8s) : null;
+                        })()}
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Database className="h-4 w-4" />
+                            Thông tin Database
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                        {detailRow("Loại", databaseDetail.databaseType)}
-                        {detailRow("IP", databaseDetail.databaseIp)}
-                        {detailRow("Port", databaseDetail.databasePort?.toString())}
-                        {detailRow("Database name", databaseDetail.databaseName)}
-                        {detailRow("Username", databaseDetail.databaseUsername)}
-                        {detailRow("Password", databaseDetail.databasePassword)}
+                            {copyableDetailRow("Loại", databaseDetail.databaseType)}
+                            {copyableDetailRow("IP", databaseDetail.databaseIp, "db-ip", true)}
+                            {copyableDetailRow("Port", databaseDetail.databasePort?.toString(), "db-port", true)}
+                            {copyableDetailRow("Database name", databaseDetail.databaseName, "db-name", true)}
+                            {copyableDetailRow("Username", databaseDetail.databaseUsername, "db-username", true)}
+                            {copyableDetailRow("Password", databaseDetail.databasePassword, "db-password", true)}
                       </div>
-                    </SectionCard>
+                        </div>
 
-                    {/* Thông tin Pod */}
-                    <SectionCard title="Thông tin Pod" icon={Server}>
-                      <div className="grid gap-3 md:grid-cols-3">
-                        {detailRow("Name", databaseDetail.podName)}
-                        {detailRow("Node", databaseDetail.podNode)}
+                        <div className="grid gap-6 md:grid-cols-2">
+                          <div>
+                            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                              <Server className="h-4 w-4" />
+                              Thông tin Pod
+                            </h3>
+                            <div className="grid gap-3">
+                              {copyableDetailRow("Name", databaseDetail.podName, "db-pod-name", true)}
+                              {copyableDetailRow("Node", databaseDetail.podNode, "db-pod-node", true)}
                         {detailRow("Trạng thái", databaseDetail.podStatus)}
                       </div>
-                    </SectionCard>
+                          </div>
 
-                    {/* Thông tin Service */}
-                    <SectionCard title="Thông tin Service" icon={Network}>
-                      <div className="grid gap-3 md:grid-cols-3">
-                        {detailRow("Name", databaseDetail.serviceName)}
-                        {detailRow("EXTERNAL-IP", databaseDetail.serviceExternalIp ?? "-")}
-                        {detailRow("Port", databaseDetail.servicePort?.toString())}
+                          <div>
+                            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                              <Network className="h-4 w-4" />
+                              Thông tin Service
+                            </h3>
+                            <div className="grid gap-3">
+                              {copyableDetailRow("Name", databaseDetail.serviceName, "db-service-name", true)}
+                              {copyableDetailRow("EXTERNAL-IP", databaseDetail.serviceExternalIp ?? "-", "db-service-ip", true)}
+                              {copyableDetailRow("Port", databaseDetail.servicePort?.toString(), "db-service-port", true)}
                       </div>
-                    </SectionCard>
-
-                    {/* Thông tin StatefulSet */}
-                    <SectionCard title="Thông tin StatefulSet" icon={Box}>
-                      <div className="grid gap-3 md:grid-cols-1">
-                        {detailRow("Name", databaseDetail.statefulSetName)}
+                          </div>
+                        </div>
+                      </TabsContent>
+                      
+                      <TabsContent value="configuration" className="space-y-6 mt-0">
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Database className="h-4 w-4" />
+                            Cấu hình Database
+                          </h3>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            {copyableDetailRow("Database Type", databaseDetail.databaseType)}
+                            {copyableDetailRow("Database Name", databaseDetail.databaseName, "config-db-name", true)}
+                            {copyableDetailRow("Username", databaseDetail.databaseUsername, "config-db-username", true)}
+                            {copyableDetailRow("Password", databaseDetail.databasePassword, "config-db-password", true)}
                       </div>
-                    </SectionCard>
+                        </div>
 
-                    {/* Thông tin PVC */}
-                    <SectionCard title="Thông tin PVC" icon={HardDrive}>
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Network className="h-4 w-4" />
+                            Kết nối Database
+                          </h3>
+                          <div className="grid gap-3 md:grid-cols-2">
+                            {copyableDetailRow("IP Address", databaseDetail.databaseIp, "config-ip", true)}
+                            {copyableDetailRow("Port", databaseDetail.databasePort?.toString(), "config-port", true)}
+                          </div>
+                        </div>
+                      </TabsContent>
+                      
+                      <TabsContent value="resources" className="space-y-6 mt-0">
+                        {(() => {
+                          const missingK8s = [];
+                          if (checkK8sResourceMissing(databaseDetail.statefulSetName, "StatefulSet")) missingK8s.push("StatefulSet");
+                          if (checkK8sResourceMissing(databaseDetail.pvcName, "PVC")) missingK8s.push("PVC");
+                          if (checkK8sResourceMissing(databaseDetail.pvName, "PV")) missingK8s.push("PV");
+                          return missingK8s.length > 0 ? renderK8sWarning(missingK8s) : null;
+                        })()}
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Box className="h-4 w-4" />
+                            StatefulSet
+                          </h3>
+                          <div className="grid gap-3">
+                            {copyableDetailRow("Name", databaseDetail.statefulSetName, "statefulset-name", true)}
+                          </div>
+                        </div>
+                        
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <HardDrive className="h-4 w-4" />
+                            Persistent Volume Claim (PVC)
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-                        {detailRow("Name", databaseDetail.pvcName)}
+                            {copyableDetailRow("Name", databaseDetail.pvcName, "pvc-name", true)}
                         {detailRow("STATUS", databaseDetail.pvcStatus)}
-                        {detailRow("VOLUME", databaseDetail.pvcVolume)}
+                            {copyableDetailRow("VOLUME", databaseDetail.pvcVolume, "pvc-volume", true)}
                         {detailRow("CAPACITY", databaseDetail.pvcCapacity)}
                       </div>
-                    </SectionCard>
+                        </div>
 
-                    {/* Thông tin PV */}
-                    <SectionCard title="Thông tin PV" icon={HardDriveIcon}>
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <HardDriveIcon className="h-4 w-4" />
+                            Persistent Volume (PV)
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-3">
-                        {detailRow("Name", databaseDetail.pvName)}
+                            {copyableDetailRow("Name", databaseDetail.pvName, "pv-name", true)}
                         {detailRow("CAPACITY", databaseDetail.pvCapacity)}
-                        {detailRow("Node", databaseDetail.pvNode)}
+                            {copyableDetailRow("Node", databaseDetail.pvNode, "pv-node", true)}
                       </div>
-                    </SectionCard>
                   </div>
+                      </TabsContent>
+                  </div>
+                  </Tabs>
                 ) : (
                   <div className="grid gap-4 md:grid-cols-2">
                     {detailRow("Project", detail.projectName ?? selectedProject?.name ?? "-")}
-                    {detailRow("IP", detail.ip)}
-                    {detailRow("Port", detail.port?.toString())}
-                    {detailRow("Database name", detail.databaseName)}
-                    {detailRow("Username", detail.dbUsername)}
-                    {detailRow("Password", detail.dbPassword)}
+                    {copyableDetailRow("IP", detail.ip, "fallback-ip", true)}
+                    {copyableDetailRow("Port", detail.port?.toString(), "fallback-port", true)}
+                    {copyableDetailRow("Database name", detail.databaseName, "fallback-db-name", true)}
+                    {copyableDetailRow("Username", detail.dbUsername, "fallback-username", true)}
+                    {copyableDetailRow("Password", detail.dbPassword, "fallback-password", true)}
                     {detailRow("CPU đang dùng", detail.cpuUsed ?? detail.cpu)}
                     {detailRow("Memory đang dùng", detail.memoryUsed ?? detail.memory)}
-                    {detailRow("Pod đang chạy trên node", detail.node)}
-                    {detailRow("PVC", detail.pvc)}
-                    {detailRow("PV", detail.pv)}
+                    {copyableDetailRow("Pod đang chạy trên node", detail.node, "fallback-node", true)}
+                    {copyableDetailRow("PVC", detail.pvc, "fallback-pvc", true)}
+                    {copyableDetailRow("PV", detail.pv, "fallback-pv", true)}
                   </div>
                 )
               ) : isBackend ? (
@@ -818,67 +1139,133 @@ export function Services() {
                     <Loader2 className="h-8 w-8 animate-spin mb-3" />
                     <p className="text-sm">Đang tải chi tiết backend...</p>
                   </div>
+                ) : backendDetailError ? (
+                  <Alert variant="destructive" className="m-4">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertTitle>Lỗi khi tải dữ liệu từ Kubernetes</AlertTitle>
+                    <AlertDescription>
+                      <p className="font-semibold mb-2">{backendDetailError}</p>
+                      <p className="text-xs mt-2">
+                        Vui lòng kiểm tra: resource có tồn tại trong Kubernetes cluster không, namespace có đúng không, hoặc kết nối đến cluster có vấn đề.
+                      </p>
+                    </AlertDescription>
+                  </Alert>
                 ) : backendDetail ? (
-                  <div className="space-y-6">
-                    {/* Thông tin Backend */}
-                    <SectionCard title="Thông tin Backend" icon={Server}>
+                  <Tabs defaultValue="overview" className="flex-1 flex flex-col overflow-hidden">
+                    <TabsList className="grid w-full grid-cols-3 shrink-0">
+                      <TabsTrigger value="overview" className="flex items-center gap-2">
+                        <Activity className="h-4 w-4" />
+                        Overview
+                      </TabsTrigger>
+                      <TabsTrigger value="configuration" className="flex items-center gap-2">
+                        <Settings className="h-4 w-4" />
+                        Configuration
+                      </TabsTrigger>
+                      <TabsTrigger value="resources" className="flex items-center gap-2">
+                        <Layers className="h-4 w-4" />
+                        Resources
+                      </TabsTrigger>
+                    </TabsList>
+                    
+                    <div className="flex-1 overflow-y-auto mt-4 pr-2">
+                      <TabsContent value="overview" className="space-y-6 mt-0">
+                        {(() => {
+                          const missingK8s = [];
+                          if (checkK8sResourceMissing(backendDetail.deploymentName, "Deployment")) missingK8s.push("Deployment");
+                          if (checkK8sResourceMissing(backendDetail.podName, "Pod")) missingK8s.push("Pod");
+                          return missingK8s.length > 0 ? renderK8sWarning(missingK8s) : null;
+                        })()}
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Server className="h-4 w-4" />
+                            Thông tin Backend
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                         {detailRow("Tên", backendDetail.projectName)}
                         {detailRow("Deployment Type", backendDetail.deploymentType)}
                         {detailRow("Framework Type", backendDetail.frameworkType)}
-                        {detailRow("Domain Name", backendDetail.domainNameSystem ?? "-")}
-                        {detailRow("Docker Image", backendDetail.dockerImage ?? "-")}
+                            {copyableDetailRow("Domain Name", backendDetail.domainNameSystem ?? "-", "be-domain", true)}
+                            {copyableDetailRow("Docker Image", backendDetail.dockerImage ?? "-", "be-image", true)}
                       </div>
-                    </SectionCard>
-
-                    {/* Thông tin kết nối Database */}
-                    <SectionCard title="Thông tin kết nối Database" icon={Database}>
-                      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                        {detailRow("IP", backendDetail.databaseIp ?? "-")}
-                        {detailRow("Port", backendDetail.databasePort?.toString() ?? "-")}
-                        {detailRow("Database name", backendDetail.databaseName ?? "-")}
-                        {detailRow("Username", backendDetail.databaseUsername ?? "-")}
-                        {detailRow("Password", backendDetail.databasePassword ?? "-")}
                       </div>
-                    </SectionCard>
 
-                    {/* Thông tin Deployment */}
-                    <SectionCard title="Thông tin Deployment" icon={Box}>
-                      <div className="grid gap-3 md:grid-cols-2">
-                        {detailRow("Name", backendDetail.deploymentName ?? "-")}
+                        <div className="grid gap-6 md:grid-cols-2">
+                          <div>
+                            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                              <Box className="h-4 w-4" />
+                              Thông tin Deployment
+                            </h3>
+                            <div className="grid gap-3">
+                              {copyableDetailRow("Name", backendDetail.deploymentName ?? "-", "be-deployment-name", true)}
                         {detailRow("Replica", backendDetail.replicas?.toString() ?? "-")}
                       </div>
-                    </SectionCard>
+                          </div>
 
-                    {/* Thông tin Pod */}
-                    <SectionCard title="Thông tin Pod" icon={Server}>
-                      <div className="grid gap-3 md:grid-cols-3">
-                        {detailRow("Name", backendDetail.podName ?? "-")}
-                        {detailRow("Node", backendDetail.podNode ?? "-")}
+                          <div>
+                            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                              <Server className="h-4 w-4" />
+                              Thông tin Pod
+                            </h3>
+                            <div className="grid gap-3">
+                              {copyableDetailRow("Name", backendDetail.podName ?? "-", "be-pod-name", true)}
+                              {copyableDetailRow("Node", backendDetail.podNode ?? "-", "be-pod-node", true)}
                         {detailRow("Trạng thái", backendDetail.podStatus ?? "-")}
                       </div>
-                    </SectionCard>
-
-                    {/* Thông tin Service */}
-                    <SectionCard title="Thông tin Service" icon={Network}>
+                          </div>
+                        </div>
+                      </TabsContent>
+                      
+                      <TabsContent value="configuration" className="space-y-6 mt-0">
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Database className="h-4 w-4" />
+                            Kết nối Database
+                          </h3>
+                          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+                            {copyableDetailRow("IP", backendDetail.databaseIp ?? "-", "config-be-db-ip", true)}
+                            {copyableDetailRow("Port", backendDetail.databasePort?.toString() ?? "-", "config-be-db-port", true)}
+                            {copyableDetailRow("Database name", backendDetail.databaseName ?? "-", "config-be-db-name", true)}
+                            {copyableDetailRow("Username", backendDetail.databaseUsername ?? "-", "config-be-db-username", true)}
+                            {copyableDetailRow("Password", backendDetail.databasePassword ?? "-", "config-be-db-password", true)}
+                          </div>
+                        </div>
+                      </TabsContent>
+                      
+                      <TabsContent value="resources" className="space-y-6 mt-0">
+                        {(() => {
+                          const missingK8s = [];
+                          if (checkK8sResourceMissing(backendDetail.serviceName, "Service")) missingK8s.push("Service");
+                          if (checkK8sResourceMissing(backendDetail.ingressName, "Ingress")) missingK8s.push("Ingress");
+                          return missingK8s.length > 0 ? renderK8sWarning(missingK8s) : null;
+                        })()}
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Network className="h-4 w-4" />
+                            Service
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-3">
-                        {detailRow("Name", backendDetail.serviceName ?? "-")}
+                            {copyableDetailRow("Name", backendDetail.serviceName ?? "-", "be-service-name", true)}
                         {detailRow("Type", backendDetail.serviceType ?? "-")}
-                        {detailRow("Port", backendDetail.servicePort ?? "-")}
+                            {copyableDetailRow("Port", backendDetail.servicePort ?? "-", "be-service-port", true)}
                       </div>
-                    </SectionCard>
+                        </div>
 
-                    {/* Thông tin Ingress */}
-                    <SectionCard title="Thông tin Ingress" icon={Network}>
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Network className="h-4 w-4" />
+                            Ingress
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                        {detailRow("Name", backendDetail.ingressName ?? "-")}
-                        {detailRow("Hosts", backendDetail.ingressHosts ?? "-")}
-                        {detailRow("Address", backendDetail.ingressAddress ?? "-")}
-                        {detailRow("Port", backendDetail.ingressPort ?? "-")}
+                            {copyableDetailRow("Name", backendDetail.ingressName ?? "-", "be-ingress-name", true)}
+                            {copyableDetailRow("Hosts", backendDetail.ingressHosts ?? "-", "be-ingress-hosts", true)}
+                            {copyableDetailRow("Address", backendDetail.ingressAddress ?? "-", "be-ingress-address", true)}
+                            {copyableDetailRow("Port", backendDetail.ingressPort ?? "-", "be-ingress-port", true)}
                         {detailRow("Class", backendDetail.ingressClass ?? "-")}
                       </div>
-                    </SectionCard>
                   </div>
+                      </TabsContent>
+                  </div>
+                  </Tabs>
                 ) : (
                   <div className="grid gap-4 md:grid-cols-2">
                     {detailRow("Project", detail.projectName ?? selectedProject?.name ?? "-")}
@@ -894,56 +1281,129 @@ export function Services() {
                     <Loader2 className="h-8 w-8 animate-spin mb-3" />
                     <p className="text-sm">Đang tải chi tiết frontend...</p>
                   </div>
+                ) : frontendDetailError ? (
+                  <Alert variant="destructive" className="m-4">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertTitle>Lỗi khi tải dữ liệu từ Kubernetes</AlertTitle>
+                    <AlertDescription>
+                      <p className="font-semibold mb-2">{frontendDetailError}</p>
+                      <p className="text-xs mt-2">
+                        Vui lòng kiểm tra: resource có tồn tại trong Kubernetes cluster không, namespace có đúng không, hoặc kết nối đến cluster có vấn đề.
+                      </p>
+                    </AlertDescription>
+                  </Alert>
                 ) : frontendDetail ? (
-                  <div className="space-y-6">
-                    {/* Thông tin Frontend */}
-                    <SectionCard title="Thông tin Frontend" icon={Server}>
+                  <Tabs defaultValue="overview" className="flex-1 flex flex-col overflow-hidden">
+                    <TabsList className="grid w-full grid-cols-3 shrink-0">
+                      <TabsTrigger value="overview" className="flex items-center gap-2">
+                        <Activity className="h-4 w-4" />
+                        Overview
+                      </TabsTrigger>
+                      <TabsTrigger value="configuration" className="flex items-center gap-2">
+                        <Settings className="h-4 w-4" />
+                        Configuration
+                      </TabsTrigger>
+                      <TabsTrigger value="resources" className="flex items-center gap-2">
+                        <Layers className="h-4 w-4" />
+                        Resources
+                      </TabsTrigger>
+                    </TabsList>
+                    
+                    <div className="flex-1 overflow-y-auto mt-4 pr-2">
+                      <TabsContent value="overview" className="space-y-6 mt-0">
+                        {(() => {
+                          const missingK8s = [];
+                          if (checkK8sResourceMissing(frontendDetail.deploymentName, "Deployment")) missingK8s.push("Deployment");
+                          if (checkK8sResourceMissing(frontendDetail.podName, "Pod")) missingK8s.push("Pod");
+                          return missingK8s.length > 0 ? renderK8sWarning(missingK8s) : null;
+                        })()}
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Server className="h-4 w-4" />
+                            Thông tin Frontend
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
                         {detailRow("Tên", frontendDetail.projectName)}
                         {detailRow("Deployment Type", frontendDetail.deploymentType)}
                         {detailRow("Framework Type", frontendDetail.frameworkType)}
-                        {detailRow("Domain Name", frontendDetail.domainNameSystem ?? "-")}
-                        {detailRow("Docker Image", frontendDetail.dockerImage ?? "-")}
+                            {copyableDetailRow("Domain Name", frontendDetail.domainNameSystem ?? "-", "fe-domain", true)}
+                            {copyableDetailRow("Docker Image", frontendDetail.dockerImage ?? "-", "fe-image", true)}
                       </div>
-                    </SectionCard>
+                        </div>
 
-                    {/* Thông tin Deployment */}
-                    <SectionCard title="Thông tin Deployment" icon={Box}>
-                      <div className="grid gap-3 md:grid-cols-2">
-                        {detailRow("Name", frontendDetail.deploymentName ?? "-")}
+                        <div className="grid gap-6 md:grid-cols-2">
+                          <div>
+                            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                              <Box className="h-4 w-4" />
+                              Thông tin Deployment
+                            </h3>
+                            <div className="grid gap-3">
+                              {copyableDetailRow("Name", frontendDetail.deploymentName ?? "-", "fe-deployment-name", true)}
                         {detailRow("Replica", frontendDetail.replicas?.toString() ?? "-")}
                       </div>
-                    </SectionCard>
+                          </div>
 
-                    {/* Thông tin Pod */}
-                    <SectionCard title="Thông tin Pod" icon={Server}>
-                      <div className="grid gap-3 md:grid-cols-3">
-                        {detailRow("Name", frontendDetail.podName ?? "-")}
-                        {detailRow("Node", frontendDetail.podNode ?? "-")}
+                          <div>
+                            <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                              <Server className="h-4 w-4" />
+                              Thông tin Pod
+                            </h3>
+                            <div className="grid gap-3">
+                              {copyableDetailRow("Name", frontendDetail.podName ?? "-", "fe-pod-name", true)}
+                              {copyableDetailRow("Node", frontendDetail.podNode ?? "-", "fe-pod-node", true)}
                         {detailRow("Trạng thái", frontendDetail.podStatus ?? "-")}
                       </div>
-                    </SectionCard>
-
-                    {/* Thông tin Service */}
-                    <SectionCard title="Thông tin Service" icon={Network}>
+                          </div>
+                        </div>
+                      </TabsContent>
+                      
+                      <TabsContent value="configuration" className="space-y-6 mt-0">
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Server className="h-4 w-4" />
+                            Cấu hình Frontend
+                          </h3>
+                          <div className="text-sm text-muted-foreground">
+                            Thông tin cấu hình đã được hiển thị trong tab Overview.
+                          </div>
+                        </div>
+                      </TabsContent>
+                      
+                      <TabsContent value="resources" className="space-y-6 mt-0">
+                        {(() => {
+                          const missingK8s = [];
+                          if (checkK8sResourceMissing(frontendDetail.serviceName, "Service")) missingK8s.push("Service");
+                          if (checkK8sResourceMissing(frontendDetail.ingressName, "Ingress")) missingK8s.push("Ingress");
+                          return missingK8s.length > 0 ? renderK8sWarning(missingK8s) : null;
+                        })()}
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Network className="h-4 w-4" />
+                            Service
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-3">
-                        {detailRow("Name", frontendDetail.serviceName ?? "-")}
+                            {copyableDetailRow("Name", frontendDetail.serviceName ?? "-", "fe-service-name", true)}
                         {detailRow("Type", frontendDetail.serviceType ?? "-")}
-                        {detailRow("Port", frontendDetail.servicePort ?? "-")}
+                            {copyableDetailRow("Port", frontendDetail.servicePort ?? "-", "fe-service-port", true)}
                       </div>
-                    </SectionCard>
+                        </div>
 
-                    {/* Thông tin Ingress */}
-                    <SectionCard title="Thông tin Ingress" icon={Network}>
+                        <div>
+                          <h3 className="text-sm font-semibold mb-3 flex items-center gap-2">
+                            <Network className="h-4 w-4" />
+                            Ingress
+                          </h3>
                       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                        {detailRow("Name", frontendDetail.ingressName ?? "-")}
-                        {detailRow("Hosts", frontendDetail.ingressHosts ?? "-")}
-                        {detailRow("Address", frontendDetail.ingressAddress ?? "-")}
-                        {detailRow("Port", frontendDetail.ingressPort ?? "-")}
+                            {copyableDetailRow("Name", frontendDetail.ingressName ?? "-", "fe-ingress-name", true)}
+                            {copyableDetailRow("Hosts", frontendDetail.ingressHosts ?? "-", "fe-ingress-hosts", true)}
+                            {copyableDetailRow("Address", frontendDetail.ingressAddress ?? "-", "fe-ingress-address", true)}
+                            {copyableDetailRow("Port", frontendDetail.ingressPort ?? "-", "fe-ingress-port", true)}
                         {detailRow("Class", frontendDetail.ingressClass ?? "-")}
                       </div>
-                    </SectionCard>
                   </div>
+                      </TabsContent>
+                  </div>
+                  </Tabs>
                 ) : (
                   <div className="grid gap-4 md:grid-cols-2">
                     {detailRow("Project", detail.projectName ?? selectedProject?.name ?? "-")}
@@ -1174,21 +1634,264 @@ export function Services() {
               Đang tải danh sách...
             </div>
           ) : (
-            <ResourceTable
-              title={tableTitle}
-              columns={userColumns}
-              data={filteredUsers}
-              loading={false}
-              onView={handleViewUser}
-              emptyMessage="Không tìm thấy người dùng phù hợp"
-              hideSearch
-              toolbarContent={filterToolbar}
-              pagination={{
-                page: currentPage,
-                pageSize: 5,
-                onPageChange: (page) => setCurrentPage(page),
-              }}
-            />
+            <div className="space-y-4">
+              <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+                <h2 className="text-2xl font-bold">{tableTitle}</h2>
+              </div>
+              {filterToolbar}
+              
+              {/* Custom Expandable Table */}
+              <div className="border rounded-lg overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full">
+                    <thead className="bg-muted">
+                      <tr>
+                        <th className="px-4 py-3 text-left text-sm font-medium text-foreground w-12"></th>
+                        {userColumns.map((col) => (
+                          <th
+                            key={String(col.key)}
+                            className={`px-4 py-3 text-sm font-medium text-foreground ${
+                              col.align === "center" ? "text-center" : col.align === "right" ? "text-right" : "text-left"
+                            }`}
+                          >
+                            {col.label}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredUsers.length === 0 ? (
+                        <tr>
+                          <td colSpan={userColumns.length + 1} className="px-4 py-8 text-center text-muted-foreground">
+                            Không tìm thấy người dùng phù hợp
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredUsers
+                          .slice((currentPage - 1) * 5, currentPage * 5)
+                          .map((user) => {
+                          const isUserExpanded = expandedUsers.has(user.id);
+                          const userProjects = userProjectsMap[user.id];
+                          
+                          return (
+                            <React.Fragment key={user.id}>
+                              {/* User Row */}
+                              <tr
+                                className={`border-t transition-all duration-200 cursor-pointer ${
+                                  isUserExpanded 
+                                    ? "bg-primary/5 hover:bg-primary/10" 
+                                    : "hover:bg-muted/50"
+                                }`}
+                                onClick={() => toggleUserExpand(user)}
+                              >
+                                <td className="px-4 py-4">
+                                  <motion.div
+                                    animate={{ rotate: isUserExpanded ? 90 : 0 }}
+                                    transition={{ duration: 0.2, ease: "easeInOut" }}
+                                    className="inline-block"
+                                  >
+                                    <ChevronRight className="h-4 w-4 text-primary" />
+                                  </motion.div>
+                                </td>
+                                {userColumns.map((col) => (
+                                  <td
+                                    key={String(col.key)}
+                                    className={`px-4 py-4 text-sm ${
+                                      col.align === "center" ? "text-center" : col.align === "right" ? "text-right" : "text-left"
+                                    }`}
+                                  >
+                                    {col.render ? col.render(user) : String(user[col.key as keyof AdminUser] ?? "")}
+                                  </td>
+                                ))}
+                              </tr>
+                              
+                              {/* Expanded Projects Row */}
+                              <AnimatePresence>
+                                {isUserExpanded && (
+                                  <tr>
+                                    <td colSpan={userColumns.length + 1} className="px-0 py-0">
+                                      <motion.div
+                                        initial={{ height: 0, opacity: 0 }}
+                                        animate={{ height: "auto", opacity: 1 }}
+                                        exit={{ height: 0, opacity: 0 }}
+                                        transition={{ duration: 0.3, ease: "easeInOut" }}
+                                        className="overflow-hidden bg-gradient-to-b from-primary/5 to-muted/20"
+                                      >
+                                        <div className="p-6 border-t-2 border-primary/20">
+                                      {userProjects?.loading ? (
+                                        <div className="flex items-center justify-center py-8">
+                                          <Loader2 className="h-5 w-5 animate-spin mr-2 text-primary" />
+                                          <span className="text-sm text-muted-foreground">Đang tải dự án...</span>
+                                        </div>
+                                      ) : userProjects?.projects && userProjects.projects.length > 0 ? (
+                                        <div className="space-y-3">
+                                          <div className="flex items-center gap-2 mb-4 pb-2 border-b border-primary/20">
+                                            <FolderTree className="h-5 w-5 text-primary" />
+                                            <h4 className="text-base font-semibold text-foreground">
+                                              Dự án ({userProjects.projects.length})
+                                            </h4>
+                                          </div>
+                                          <div className="space-y-2">
+                                            {userProjects.projects.map((project) => {
+                                              const projectKey = `${user.id}-${project.id}`;
+                                              const isProjectExpanded = expandedProjects.has(projectKey);
+                                              const projectDetail = projectDetailsMap[project.id];
+                                              
+                                              return (
+                                                <motion.div
+                                                  key={project.id}
+                                                  initial={{ opacity: 0, y: -10 }}
+                                                  animate={{ opacity: 1, y: 0 }}
+                                                  transition={{ duration: 0.2 }}
+                                                  className="border rounded-lg bg-background shadow-sm hover:shadow-md transition-shadow"
+                                                >
+                                                  {/* Project Row */}
+                                                  <div
+                                                    className={`flex items-center gap-3 p-4 cursor-pointer transition-all duration-200 ${
+                                                      isProjectExpanded
+                                                        ? "bg-primary/5 hover:bg-primary/10 border-l-4 border-l-primary"
+                                                        : "hover:bg-muted/50"
+                                                    }`}
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      toggleProjectExpand(project, user.id);
+                                                    }}
+                                                  >
+                                                    <motion.div
+                                                      animate={{ rotate: isProjectExpanded ? 90 : 0 }}
+                                                      transition={{ duration: 0.2, ease: "easeInOut" }}
+                                                      className="flex-shrink-0"
+                                                    >
+                                                      <ChevronRight className="h-4 w-4 text-primary" />
+                                                    </motion.div>
+                                                    <div className="flex-1 grid grid-cols-5 gap-4 text-sm">
+                                                      <div className="font-semibold text-foreground">{project.name}</div>
+                                                      <div className="text-center">
+                                                        <span className="text-xs text-muted-foreground">DB:</span>{" "}
+                                                        <span className="font-medium">{project.databaseCount}</span>{" "}
+                                                        <span className="text-xs text-muted-foreground">| BE:</span>{" "}
+                                                        <span className="font-medium">{project.backendCount}</span>{" "}
+                                                        <span className="text-xs text-muted-foreground">| FE:</span>{" "}
+                                                        <span className="font-medium">{project.frontendCount}</span>
+                                                      </div>
+                                                      <div className="text-center">
+                                                        <span className="text-xs text-muted-foreground">CPU:</span>{" "}
+                                                        <span className="font-medium text-foreground">{project.cpuUsage.used} cores</span>
+                                                      </div>
+                                                      <div className="text-center">
+                                                        <span className="text-xs text-muted-foreground">RAM:</span>{" "}
+                                                        <span className="font-medium text-foreground">{project.memoryUsage.used} GB</span>
+                                                      </div>
+                                                    </div>
+                                                  </div>
+                                                  
+                                                  {/* Expanded Components */}
+                                                  <AnimatePresence>
+                                                    {isProjectExpanded && (
+                                                      <motion.div
+                                                        initial={{ height: 0, opacity: 0 }}
+                                                        animate={{ height: "auto", opacity: 1 }}
+                                                        exit={{ height: 0, opacity: 0 }}
+                                                        transition={{ duration: 0.3, ease: "easeInOut" }}
+                                                        className="overflow-hidden"
+                                                      >
+                                                        <div className="p-4 border-t bg-gradient-to-b from-muted/30 to-muted/10">
+                                                          {projectDetail?.loading ? (
+                                                            <div className="flex items-center justify-center py-6">
+                                                              <Loader2 className="h-4 w-4 animate-spin mr-2 text-primary" />
+                                                              <span className="text-xs text-muted-foreground">Đang tải components...</span>
+                                                            </div>
+                                                          ) : projectDetail?.detail ? (
+                                                            <Tabs defaultValue="databases" className="w-full">
+                                                              <TabsList className="grid w-full grid-cols-3 mb-4 bg-muted/50">
+                                                                <TabsTrigger value="databases" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                                                                  Database ({projectDetail.detail.databases.length})
+                                                                </TabsTrigger>
+                                                                <TabsTrigger value="backends" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                                                                  Backend ({projectDetail.detail.backends.length})
+                                                                </TabsTrigger>
+                                                                <TabsTrigger value="frontends" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground">
+                                                                  Frontend ({projectDetail.detail.frontends.length})
+                                                                </TabsTrigger>
+                                                              </TabsList>
+                                                              <TabsContent value="databases" className="mt-0">
+                                                                {renderComponents(projectDetail.detail.databases, "databases")}
+                                                              </TabsContent>
+                                                              <TabsContent value="backends" className="mt-0">
+                                                                {renderComponents(projectDetail.detail.backends, "backends")}
+                                                              </TabsContent>
+                                                              <TabsContent value="frontends" className="mt-0">
+                                                                {renderComponents(projectDetail.detail.frontends, "frontends")}
+                                                              </TabsContent>
+                                                            </Tabs>
+                                                          ) : (
+                                                            <p className="text-sm text-muted-foreground text-center py-4">
+                                                              Không có components
+                                                            </p>
+          )}
+        </div>
+                                                      </motion.div>
+                                                    )}
+                                                  </AnimatePresence>
+                                                </motion.div>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      ) : (
+                                        <div className="text-center py-8">
+                                          <FolderTree className="h-8 w-8 text-muted-foreground mx-auto mb-2 opacity-50" />
+                                          <p className="text-sm text-muted-foreground">
+                                            Người dùng này chưa có dự án nào
+                                          </p>
+                                        </div>
+                                      )}
+                                        </div>
+                                      </motion.div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </AnimatePresence>
+                            </React.Fragment>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              
+              {/* Pagination */}
+              {filteredUsers.length > 0 && (
+                <div className="flex items-center justify-between text-sm text-muted-foreground">
+                  <div>
+                    Hiển thị {Math.min((currentPage - 1) * 5 + 1, filteredUsers.length)}-
+                    {Math.min(currentPage * 5, filteredUsers.length)} trong {filteredUsers.length} mục
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCurrentPage(Math.max(1, currentPage - 1))}
+                      disabled={currentPage <= 1}
+                    >
+                      Trước
+                    </Button>
+                    <span>
+                      Trang {currentPage} / {Math.max(1, Math.ceil(filteredUsers.length / 5))}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCurrentPage(Math.min(Math.ceil(filteredUsers.length / 5), currentPage + 1))}
+                      disabled={currentPage >= Math.ceil(filteredUsers.length / 5)}
+                    >
+                      Sau
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       )}

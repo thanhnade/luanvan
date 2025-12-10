@@ -22,7 +22,7 @@ export function Overview() {
     {
       icon: Server,
       title: "Quản lý Infrastructure",
-      description: "Theo dõi và quản lý các server, cluster Kubernetes, nodes và tài nguyên hệ thống.",
+      description: "Gán servers vào cluster, cài đặt và quản lý cluster Kubernetes cùng nodes và tài nguyên hệ thống.",
       color: "text-blue-600 dark:text-blue-400",
     },
     {
@@ -60,7 +60,7 @@ export function Overview() {
   const managementModules = [
     {
       title: "Infrastructure",
-      items: ["Servers", "Clusters", "Nodes", "Namespaces"],
+      items: ["Hosts", "Cluster Assign Hosts", "Nodes", "Namespaces"],
       icon: Network,
     },
     {
@@ -197,13 +197,13 @@ export function Overview() {
               <div className="flex items-start gap-2">
                 <span className="text-primary font-semibold">•</span>
                 <span>
-                  <strong className="text-foreground">Infrastructure:</strong> Quản lý servers và clusters
+                  <strong className="text-foreground">Infrastructure:</strong> Gán servers vào cluster để cài đặt và quản lý cluster
                 </span>
               </div>
               <div className="flex items-start gap-2">
                 <span className="text-primary font-semibold">•</span>
                 <span>
-                  <strong className="text-foreground">Cluster & Overview:</strong> Xem nodes và namespaces
+                  <strong className="text-foreground">Kubernetes Cluster:</strong> Xem nodes và namespaces
                 </span>
               </div>
               <div className="flex items-start gap-2">

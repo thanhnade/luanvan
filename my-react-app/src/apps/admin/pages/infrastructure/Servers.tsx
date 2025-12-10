@@ -13,9 +13,9 @@ import { Loader2, Power, PowerOff, RotateCcw, Wifi, WifiOff, Server as ServerIco
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Terminal } from "@/components/common/Terminal";
 
-/**
- * Trang quản lý Servers
- */
+  /**
+   * Trang quản lý Hosts
+   */
 export function Servers() {
   const [servers, setServers] = useState<Server[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,12 +74,12 @@ export function Servers() {
         setServers(result.servers);
       } catch (error: any) {
         // Nếu kiểm tra status thất bại, vẫn load danh sách servers từ database
-        console.error("Error checking server status:", error);
+        console.error("Error checking host status:", error);
         await loadServers();
-        const errorMessage = error.message || 
+          const errorMessage = error.message || 
                             error.response?.data?.message || 
                             error.response?.data?.error || 
-                            "Không thể kiểm tra trạng thái servers";
+                            "Không thể kiểm tra trạng thái hosts";
         toast.error(errorMessage);
       } finally {
         setLoading(false);
@@ -95,7 +95,7 @@ export function Servers() {
       const data = await adminAPI.getServers();
       setServers(data);
     } catch (error) {
-      toast.error("Không thể tải danh sách servers");
+      toast.error("Không thể tải danh sách hosts");
     } finally {
       setLoading(false);
     }
@@ -138,7 +138,7 @@ export function Servers() {
     } catch (error: any) {
       const errorMessage = error.message || 
                           error.response?.data?.message || 
-                          "Không thể tải thông tin server";
+                          "Không thể tải thông tin host";
       toast.error(errorMessage);
       // Fallback: dùng thông tin từ list nếu load detail thất bại
     setEditingServer(server);
@@ -157,18 +157,18 @@ export function Servers() {
   };
 
   const handleDelete = async (server: Server) => {
-    if (!confirm(`Bạn có chắc muốn xóa server "${server.name}"?`)) return;
+    if (!confirm(`Bạn có chắc muốn xóa host "${server.name}"?`)) return;
     try {
       await adminAPI.deleteServer(server.id);
-      toast.success("Xóa server thành công");
+      toast.success("Xóa host thành công");
       loadServers();
     } catch (error: any) {
       const errorMessage = error.message || 
                           error.response?.data?.message || 
                           error.response?.data?.error || 
-                          "Không thể xóa server";
+                          "Không thể xóa host";
       toast.error(errorMessage);
-      console.error("Error deleting server:", error);
+        console.error("Error deleting host:", error);
     }
   };
 
@@ -178,10 +178,10 @@ export function Servers() {
       // Gọi API chỉ kiểm tra trạng thái (ping)
       const result = await adminAPI.checkAllStatuses();
 
-      // Cập nhật danh sách servers với trạng thái mới nhất
+      // Cập nhật danh sách hosts với trạng thái mới nhất
       setServers(result.servers);
 
-      // Thống kê số lượng server theo trạng thái để hiển thị rõ ràng cho admin
+      // Thống kê số lượng host theo trạng thái để hiển thị rõ ràng cho admin
       const total = result.servers.length;
       const onlineCount = result.servers.filter((s) => s.status === "online").length;
       const offlineCount = result.servers.filter((s) => s.status === "offline").length;
@@ -189,7 +189,7 @@ export function Servers() {
 
       const summaryMessage =
         result.message ||
-        `Đã kiểm tra và cập nhật trạng thái ${total} servers. ` +
+        `Đã kiểm tra và cập nhật trạng thái ${total} hosts. ` +
           `Online: ${onlineCount}, Offline: ${offlineCount}, Disabled: ${disabledCount}.`;
 
       toast.success(summaryMessage);
@@ -208,14 +208,14 @@ export function Servers() {
   const handleUpdateMetrics = async () => {
     try {
       setIsUpdatingMetrics(true);
-      // Gọi API check all servers (status + metrics)
+      // Gọi API check all hosts (status + metrics)
       const result = await adminAPI.checkAllServers();
 
-      // Cập nhật danh sách servers với dữ liệu mới nhất
+      // Cập nhật danh sách hosts với dữ liệu mới nhất
       setServers(result.servers);
 
       // FE tự xây message đẹp dựa trên dữ liệu, backend chỉ trả data
-      // Chỉ tính các server ONLINE và có metrics trong lần cập nhật này
+      // Chỉ tính các host ONLINE và có metrics trong lần cập nhật này
       const serversWithMetrics = result.servers.filter((s) => {
         if (s.status !== "online") return false;
         const hasCpu = s.cpu && typeof s.cpu.total !== "undefined" && s.cpu.total !== "-" && typeof s.cpu.total !== "string";
@@ -224,7 +224,7 @@ export function Servers() {
         return hasCpu || hasMem || hasDisk;
       });
 
-      // Đưa ra tất cả server ONLINE bị failed metrics (tức online mà không lấy được metrics)
+      // Đưa ra tất cả host ONLINE bị failed metrics (tức online mà không lấy được metrics)
       const serversFailedMetrics = result.servers.filter((s) => {
         if (s.status !== "online") return false;
         const hasCpu = s.cpu && typeof s.cpu.total !== "undefined" && s.cpu.total !== "-" && typeof s.cpu.total !== "string";
@@ -234,7 +234,7 @@ export function Servers() {
       });
 
       // Ngoài ra, show server offline/disabled nếu muốn 
-      // Ta gom tất cả servers không có metrics (offline, hoặc online failed hoặc disabled)
+      // Ta gom tất cả hosts không có metrics (offline, hoặc online failed hoặc disabled)
       const serversWithoutMetrics = [
         ...serversFailedMetrics,
         ...result.servers.filter(s => s.status !== "online")
@@ -242,15 +242,15 @@ export function Servers() {
 
       const successCount = serversWithMetrics.length;
       const failCount = serversWithoutMetrics.length;
-      const successLabel = successCount === 1 ? "server" : "servers";
-      const failLabel = failCount === 1 ? "server" : "servers";
+      const successLabel = successCount === 1 ? "host" : "hosts";
+      const failLabel = failCount === 1 ? "host" : "hosts";
 
       toast.success(
         <div>
           <div style={{ fontWeight: 600, fontSize: "1rem", marginBottom: 4 }}>
             Cập nhật metrics: {successCount} thành công{failCount > 0 ? `, ${failCount} thất bại` : ""}
           </div>
-          {/* Hiện tối đa 5 server thành công */}
+          {/* Hiện tối đa 5 host thành công */}
           {successCount > 0 && successCount <= 5 && (
             <ul style={{ paddingLeft: 18, margin: 0, marginTop: 6, fontSize: "0.95em" }}>
               {serversWithMetrics.map((s) => {
@@ -297,7 +297,7 @@ export function Servers() {
                 );
               })}
               {failCount > 10 && (
-                <li style={{ opacity: 0.8, fontStyle: "italic" }}>...và {failCount - 10} server khác</li>
+                <li style={{ opacity: 0.8, fontStyle: "italic" }}>...và {failCount - 10} host khác</li>
               )}
             </ul>
           )}
@@ -317,7 +317,7 @@ export function Servers() {
   };
 
   const handleReconnect = async (server: Server) => {
-    if (!confirm(`Bạn có chắc muốn reconnect server "${server.name}"?`)) return;
+    if (!confirm(`Bạn có chắc muốn reconnect host "${server.name}"?`)) return;
     
     try {
       setIsExecutingAction(server.id);
@@ -327,7 +327,7 @@ export function Servers() {
       try {
         const pingResult = await adminAPI.pingServer(server.id, 2000);
         if (!pingResult.success) {
-          toast.error("Không thể ping đến server. Vui lòng kiểm tra kết nối mạng.");
+          toast.error("Không thể ping đến host. Vui lòng kiểm tra kết nối mạng.");
           setIsExecutingAction(null);
           return;
         }
@@ -335,7 +335,7 @@ export function Servers() {
         const pingErrorMessage = pingError.message || 
                                 pingError.response?.data?.message || 
                                 pingError.response?.data?.error || 
-                                "Không thể ping đến server";
+                                "Không thể ping đến host";
         toast.error(pingErrorMessage);
         setIsExecutingAction(null);
         return;
@@ -348,7 +348,7 @@ export function Servers() {
         // Cập nhật server trong danh sách
         setServers(servers.map(s => s.id === server.id ? updatedServer : s));
         
-        toast.success("Reconnect server thành công bằng SSH key");
+        toast.success("Reconnect host thành công bằng SSH key");
         setIsExecutingAction(null);
         return;
       } catch (keyError: any) {
@@ -367,7 +367,7 @@ export function Servers() {
           return;
         } else {
           // Lỗi khác, hiển thị thông báo
-          toast.error(errorMessage || "Không thể reconnect server");
+          toast.error(errorMessage || "Không thể reconnect host");
           setIsExecutingAction(null);
           return;
         }
@@ -376,9 +376,9 @@ export function Servers() {
       const errorMessage = error.message || 
                           error.response?.data?.message || 
                           error.response?.data?.error || 
-                          "Không thể reconnect server";
+                          "Không thể reconnect host";
       toast.error(errorMessage);
-      console.error("Error reconnecting server:", error);
+      console.error("Error reconnecting host:", error);
       setIsExecutingAction(null);
     }
   };
@@ -397,7 +397,7 @@ export function Servers() {
       // Cập nhật server trong danh sách
       setServers(servers.map(s => s.id === reconnectingServer.id ? updatedServer : s));
       
-      toast.success("Reconnect server thành công bằng password");
+      toast.success("Reconnect host thành công bằng password");
       setReconnectDialogOpen(false);
       setReconnectPassword("");
       setReconnectingServer(null);
@@ -405,16 +405,16 @@ export function Servers() {
       const errorMessage = error.message || 
                           error.response?.data?.message || 
                           error.response?.data?.error || 
-                          "Không thể reconnect server";
+                          "Không thể reconnect host";
       toast.error(errorMessage);
-      console.error("Error reconnecting server with password:", error);
+      console.error("Error reconnecting host with password:", error);
     } finally {
       setIsExecutingAction(null);
     }
   };
 
   const handleDisconnect = async (server: Server) => {
-    if (!confirm(`Bạn có chắc muốn disconnect server "${server.name}"?`)) return;
+    if (!confirm(`Bạn có chắc muốn disconnect host "${server.name}"?`)) return;
     
     try {
       setIsExecutingAction(server.id);
@@ -423,14 +423,14 @@ export function Servers() {
       // Cập nhật server trong danh sách
       setServers(servers.map(s => s.id === server.id ? updatedServer : s));
       
-      toast.success("Disconnect server thành công");
+      toast.success("Disconnect host thành công");
     } catch (error: any) {
       const errorMessage = error.message || 
                           error.response?.data?.message || 
                           error.response?.data?.error || 
-                          "Không thể disconnect server";
+                          "Không thể disconnect host";
       toast.error(errorMessage);
-      console.error("Error disconnecting server:", error);
+      console.error("Error disconnecting host:", error);
     } finally {
       setIsExecutingAction(null);
     }
@@ -438,7 +438,7 @@ export function Servers() {
 
 
   const handleShutdown = async (server: Server) => {
-    if (!confirm(`Bạn có chắc muốn shutdown server "${server.name}"? Server sẽ tắt sau vài giây.`)) return;
+    if (!confirm(`Bạn có chắc muốn shutdown host "${server.name}"? Host sẽ tắt sau vài giây.`)) return;
     
     try {
       setIsExecutingAction(server.id);
@@ -447,21 +447,21 @@ export function Servers() {
       // Cập nhật server status trong danh sách
       setServers(servers.map(s => s.id === server.id ? { ...s, status: "offline" as const } : s));
       
-      toast.success(result.message || "Đã gửi lệnh shutdown đến server");
+      toast.success(result.message || "Đã gửi lệnh shutdown đến host");
     } catch (error: any) {
       const errorMessage = error.message || 
                           error.response?.data?.message || 
                           error.response?.data?.error || 
-                          "Không thể shutdown server";
+                          "Không thể shutdown host";
       toast.error(errorMessage);
-      console.error("Error shutting down server:", error);
+      console.error("Error shutting down host:", error);
     } finally {
       setIsExecutingAction(null);
     }
   };
 
   const handleRestart = async (server: Server) => {
-    if (!confirm(`Bạn có chắc muốn restart server "${server.name}"? Server sẽ khởi động lại sau vài giây.`)) return;
+    if (!confirm(`Bạn có chắc muốn restart host "${server.name}"? Host sẽ khởi động lại sau vài giây.`)) return;
     
     try {
       setIsExecutingAction(server.id);
@@ -470,14 +470,14 @@ export function Servers() {
       // Cập nhật server status trong danh sách
       setServers(servers.map(s => s.id === server.id ? { ...s, status: "offline" as const } : s));
       
-      toast.success(result.message || "Đã gửi lệnh restart đến server");
+      toast.success(result.message || "Đã gửi lệnh restart đến host");
     } catch (error: any) {
       const errorMessage = error.message || 
                           error.response?.data?.message || 
                           error.response?.data?.error || 
-                          "Không thể restart server";
+                          "Không thể restart host";
       toast.error(errorMessage);
-      console.error("Error restarting server:", error);
+      console.error("Error restarting host:", error);
     } finally {
       setIsExecutingAction(null);
     }
@@ -551,7 +551,7 @@ export function Servers() {
     }
 
         await adminAPI.updateServer(editingServer.id, data);
-        toast.success("Cập nhật server thành công");
+        toast.success("Cập nhật host thành công");
         setIsDialogOpen(false);
         loadServers();
       } else {
@@ -570,7 +570,7 @@ export function Servers() {
         };
         
         await adminAPI.createServer(data);
-        toast.success("Tạo server thành công. Hệ thống đang tự động cấu hình SSH key và lấy metrics...");
+        toast.success("Tạo host thành công. Hệ thống đang tự động cấu hình SSH key và lấy metrics...");
       setIsDialogOpen(false);
       loadServers();
       }
@@ -579,9 +579,9 @@ export function Servers() {
       const errorMessage = error.message || 
                           error.response?.data?.message || 
                           error.response?.data?.error || 
-                          "Không thể lưu server";
+                          "Không thể lưu host";
       toast.error(errorMessage);
-      console.error("Error saving server:", error);
+      console.error("Error saving host:", error);
     } finally {
       setIsSubmitting(false);
     }
@@ -635,7 +635,7 @@ export function Servers() {
             <div className="flex-1">
               <CardTitle className="text-lg font-semibold flex items-center gap-2">
                 <ServerIcon className="h-5 w-5" />
-                Server {server.id}
+                Hosts {server.id}
               </CardTitle>
               <p className="text-sm text-muted-foreground mt-1 font-mono flex items-center gap-1.5">
                 <Network className="h-3.5 w-3.5" />
@@ -784,7 +784,7 @@ export function Servers() {
       <div className="space-y-4">
         {/* Header */}
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-          <h2 className="text-2xl font-bold">Servers</h2>
+          <h2 className="text-2xl font-bold">Hosts</h2>
           <div className="flex items-center gap-2 flex-wrap">
             {/* Search Input */}
             <div className="relative">
@@ -902,7 +902,7 @@ export function Servers() {
         )}
       </div>
 
-      {/* Dialog thêm/sửa server */}
+      {/* Dialog thêm/sửa host */}
       <Dialog open={isDialogOpen} onOpenChange={(open) => {
         setIsDialogOpen(open);
         if (!open) {
@@ -926,40 +926,40 @@ export function Servers() {
               {editingServer ? (
                 <>
                   <Settings className="h-6 w-6" />
-                  Sửa Server
+                  Sửa Host
                 </>
               ) : (
                 <>
                   <ServerIcon className="h-6 w-6" />
-                  Thêm Server mới
+                  Thêm Host mới
                 </>
               )}
             </DialogTitle>
             <p className="text-sm text-muted-foreground mt-2">
               {editingServer 
-                ? "Cập nhật thông tin kết nối và cấu hình server"
-                : "Nhập thông tin kết nối SSH để hệ thống tự động cấu hình và quản lý server"}
+                ? "Cập nhật thông tin kết nối và cấu hình host"
+                : "Nhập thông tin kết nối SSH để hệ thống tự động cấu hình và quản lý host"}
             </p>
           </DialogHeader>
           
           <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0 space-y-4">
-            {/* Tên server - hiển thị ở trên cùng, không trong tab */}
+            {/* Tên host - hiển thị ở trên cùng, không trong tab */}
             <div className="space-y-2 flex-shrink-0">
               <Label htmlFor="name" className="text-sm font-medium flex items-center gap-2">
                 <ServerIcon className="h-3.5 w-3.5" />
-                Tên Server <span className="text-destructive">*</span>
+                Tên Host <span className="text-destructive">*</span>
               </Label>
               <Input
                 id="name"
                 name="name"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                placeholder="server-01, master-node, worker-01..."
+                placeholder="host-01, master-node, worker-01..."
                 className="h-10"
                 required
               />
               <p className="text-xs text-muted-foreground">
-                Tên hiển thị để dễ dàng nhận biết server
+                Tên hiển thị để dễ dàng nhận biết host
               </p>
             </div>
 
@@ -1069,7 +1069,7 @@ export function Servers() {
 
               </TabsContent>  
 
-              {/* Tab 2: Cấu hình Server */}
+              {/* Tab 2: Cấu hình Host */}
               <TabsContent value="configuration" className="space-y-4 mt-4 flex-1 overflow-y-auto min-h-0 pr-1">
                 <div className="grid grid-cols-2 gap-4">
                   <div className="space-y-2">
@@ -1090,12 +1090,12 @@ export function Servers() {
                       <option value="ANSIBLE">ANSIBLE - Ansible Controller</option>
                     </select>
                     <p className="text-xs text-muted-foreground">
-                      Vai trò của server trong hệ thống
+                      Vai trò của host trong hệ thống
                     </p>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="serverStatus" className="text-sm font-medium">
-                      Server Status <span className="text-destructive">*</span>
+                      Host Status <span className="text-destructive">*</span>
                     </Label>
                     <select
                       id="serverStatus"
@@ -1111,7 +1111,7 @@ export function Servers() {
                       <option value="ERROR">ERROR - Lỗi</option>
                     </select>
                     <p className="text-xs text-muted-foreground">
-                      Trạng thái hoạt động của server
+                      Trạng thái hoạt động của host
                     </p>
               </div>
             </div>
